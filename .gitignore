@@ -1,0 +1,27 @@
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# CMake generated files
+out/
+build/
+cmake-build-*/
+
+# Compiled files
+*.exe
+*.dll
+*.obj
+*.lib
+*.pdb
+
+# IDE files
+.vscode/
+.idea/
+
+# Operating system
+.DS_Store
+Thumbs.db
