@@ -1,26 +1,37 @@
 
-#ifndef EXPENSEMANAGER_H
-#define EXPENSEMANAGER_H
+#ifndef EXPENSE_MANAGER_H
+#define EXPENSE_MANAGER_H
 
-#include "Expense.h"
+#include <vector>
+#include <string>
+
+class Database;
+
+struct DatabaseExpense
+{
+    int id;
+    std::string description;
+    double amount;
+    int category_id;
+    std::string category_name;
+    std::string date;
+};
 
 class ExpenseManager
 {
 private:
-    Expense expenses[100];
-    int count;
+    Database* database;
 
 public:
-    ExpenseManager();
+    ExpenseManager(Database& db);
 
-    void addExpense(Expense expense);
-    void editExpense(int index, Expense expense);
-    void deleteExpense(int index);
-    void displayExpenses();
+    std::vector<DatabaseExpense> getExpensesFromDatabase() const;
 
-    int getCount();
-    Expense getExpense(int index);
+    bool addExpenseToDatabase(const DatabaseExpense& expense);
+
+    bool updateExpenseInDatabase(const DatabaseExpense& expense);
+
+    bool deleteExpenseFromDatabase(int id);
 };
 
 #endif
-#pragma once

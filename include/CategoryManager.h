@@ -1,27 +1,31 @@
+
 #ifndef CATEGORY_MANAGER_H
 #define CATEGORY_MANAGER_H
 
 #include <vector>
 #include <string>
 
+class Database;
+
+struct Category {
+    int id;
+    std::string name;
+    std::string color;
+    std::string tint;
+    std::string text_color;
+};
+
 class CategoryManager {
 
 private:
-    std::vector<std::string> categories;
+    Database* database;
 
 public:
+    CategoryManager(Database& db);
 
-    CategoryManager();
+    std::vector<Category> getCategoriesFromDatabase() const;
 
-    bool addCategory(const std::string& category);
-
-    bool removeCategory(const std::string& category);
-
-    bool categoryExists(const std::string& category) const;
-
-    std::vector<std::string> getCategories() const;
-
-    void displayCategories() const;
+    bool addCategoryToDatabase(const Category& category);
 };
 
 #endif
