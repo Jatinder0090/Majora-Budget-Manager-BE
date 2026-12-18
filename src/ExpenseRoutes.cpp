@@ -4,6 +4,7 @@
 
 #include <string>
 #include <utility>
+#include <exception>
 
 #ifdef DELETE
 #undef DELETE
@@ -16,7 +17,18 @@ void registerExpenseRoutes(crow::SimpleApp& app, ExpenseManager& expenseManager)
         .methods(crow::HTTPMethod::GET)
         ([&expenseManager]()
             {
-                auto expenses = expenseManager.getExpensesFromDatabase();
+                std::vector<DatabaseExpense> expenses;
+                try
+                {
+                    expenses = expenseManager.getExpensesFromDatabase();
+                }
+                catch (const std::exception& error)
+                {
+                    crow::json::wvalue response;
+                    response["success"] = false;
+                    response["message"] = error.what();
+                    return crow::response(500, response);
+                }
 
                 crow::json::wvalue result;
                 crow::json::wvalue::list expensesJson;
@@ -37,7 +49,7 @@ void registerExpenseRoutes(crow::SimpleApp& app, ExpenseManager& expenseManager)
 
                 result["expenses"] = std::move(expensesJson);
 
-                return result;
+                return crow::response(200, result);
             });
 
     // POST: Add an expense
@@ -80,13 +92,23 @@ void registerExpenseRoutes(crow::SimpleApp& app, ExpenseManager& expenseManager)
                     return crow::response(400, "Invalid expense values");
                 }
 
-                if (expenseManager.addExpenseToDatabase(expense))
+                try
                 {
-                    crow::json::wvalue result;
-                    result["status"] = "success";
-                    result["message"] = "Expense added successfully";
+                    if (expenseManager.addExpenseToDatabase(expense))
+                    {
+                        crow::json::wvalue result;
+                        result["status"] = "success";
+                        result["message"] = "Expense added successfully";
 
-                    return crow::response(201, result);
+                        return crow::response(201, result);
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    crow::json::wvalue response;
+                    response["success"] = false;
+                    response["message"] = error.what();
+                    return crow::response(500, response);
                 }
 
                 return crow::response(500, "Failed to add expense");
@@ -136,13 +158,23 @@ void registerExpenseRoutes(crow::SimpleApp& app, ExpenseManager& expenseManager)
                     return crow::response(400, "Invalid expense values");
                 }
 
-                if (expenseManager.updateExpenseInDatabase(expense))
+                try
                 {
-                    crow::json::wvalue result;
-                    result["status"] = "success";
-                    result["message"] = "Expense updated successfully";
+                    if (expenseManager.updateExpenseInDatabase(expense))
+                    {
+                        crow::json::wvalue result;
+                        result["status"] = "success";
+                        result["message"] = "Expense updated successfully";
 
-                    return crow::response(200, result);
+                        return crow::response(200, result);
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    crow::json::wvalue response;
+                    response["success"] = false;
+                    response["message"] = error.what();
+                    return crow::response(500, response);
                 }
 
                 return crow::response(500, "Failed to update expense");
@@ -156,13 +188,23 @@ void registerExpenseRoutes(crow::SimpleApp& app, ExpenseManager& expenseManager)
                 if (id <= 0)
                     return crow::response(400, "Invalid expense ID");
 
-                if (expenseManager.deleteExpenseFromDatabase(id))
+                try
                 {
-                    crow::json::wvalue result;
-                    result["status"] = "success";
-                    result["message"] = "Expense deleted successfully";
+                    if (expenseManager.deleteExpenseFromDatabase(id))
+                    {
+                        crow::json::wvalue result;
+                        result["status"] = "success";
+                        result["message"] = "Expense deleted successfully";
 
-                    return crow::response(200, result);
+                        return crow::response(200, result);
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    crow::json::wvalue response;
+                    response["success"] = false;
+                    response["message"] = error.what();
+                    return crow::response(500, response);
                 }
 
                 return crow::response(500, "Failed to delete expense");

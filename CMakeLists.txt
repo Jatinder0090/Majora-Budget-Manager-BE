@@ -15,10 +15,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Crow CONFIG REQUIRED)
 find_package(ODBC REQUIRED)
 
-# Shared source files
-set(PROJECT_SOURCES
-    src/BudgetManager.cpp
-)
 
 # ==========================================
 # TEST EXECUTABLE
@@ -42,6 +38,12 @@ add_executable(MAJORA_API
     src/CategoryManager.cpp
     src/ExpenseManager.cpp
     src/ExpenseRoutes.cpp
+    src/DashboardManager.cpp
+    src/DashboardRoutes.cpp
+src/BudgetManager.cpp
+src/BudgetRoutes.cpp
+src/AnalyticsManager.cpp
+src/AnalyticsRoutes.cpp
 )
 
 target_include_directories(MAJORA_API PRIVATE include)

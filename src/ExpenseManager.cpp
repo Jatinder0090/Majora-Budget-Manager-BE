@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <string>
+#include <stdexcept>
 
 namespace
 {
@@ -59,20 +60,15 @@ ExpenseManager::getExpensesFromDatabase() const
     std::vector<DatabaseExpense> expenses;
 
     if (database == nullptr)
-        return expenses;
+        throw std::runtime_error("Expense database is unavailable.");
 
+    auto connectionLock = database->lockConnection();
     SQLHDBC connection = database->getConnection();
 
     if (connection == SQL_NULL_HDBC)
-        return expenses;
-
-    SQLHSTMT statement = SQL_NULL_HSTMT;
-
-    if (!isSuccess(SQLAllocHandle(
-        SQL_HANDLE_STMT, connection, &statement)))
-    {
-        return expenses;
-    }
+        throw std::runtime_error("Expense database connection is unavailable.");
+    Database::Statement statement(*database, connection);
+    SQLHSTMT statementHandle = statement.get();
 
     const char* query =
         "SELECT "
@@ -88,72 +84,104 @@ ExpenseManager::getExpensesFromDatabase() const
         "ORDER BY e.[date] DESC";
 
     SQLRETURN result = SQLExecDirectA(
-        statement,
+        statementHandle,
         (SQLCHAR*)query,
         SQL_NTS
     );
+    database->checkOdbcResult(
+        result, SQL_HANDLE_STMT, statementHandle,
+        "Executing expense query"
+    );
 
-    if (isSuccess(result))
+    while (true)
     {
-        while ((result = SQLFetch(statement)) == SQL_SUCCESS ||
-            result == SQL_SUCCESS_WITH_INFO)
-        {
-            DatabaseExpense expense{};
+        result = SQLFetch(statementHandle);
+        if (result == SQL_NO_DATA)
+            break;
+        database->checkOdbcResult(
+            result, SQL_HANDLE_STMT, statementHandle,
+            "Fetching expenses"
+        );
 
-            // ID
+        DatabaseExpense expense{};
+
+        // ID
+        database->checkOdbcResult(
             SQLGetData(
-                statement, 1, SQL_C_SLONG,
+                statementHandle, 1, SQL_C_SLONG,
                 &expense.id, sizeof(expense.id), nullptr
-            );
+            ),
+            SQL_HANDLE_STMT,
+            statementHandle,
+            "Reading expense ID"
+        );
 
-            // Description
-            char description[256] = {};
+        // Description
+        char description[256] = {};
 
+        database->checkOdbcResult(
             SQLGetData(
-                statement, 2, SQL_C_CHAR,
+                statementHandle, 2, SQL_C_CHAR,
                 description, sizeof(description), nullptr
-            );
+            ),
+            SQL_HANDLE_STMT,
+            statementHandle,
+            "Reading expense description"
+        );
+        expense.description = description;
 
-            expense.description = description;
-
-            // Amount
+        // Amount
+        database->checkOdbcResult(
             SQLGetData(
-                statement, 3, SQL_C_DOUBLE,
+                statementHandle, 3, SQL_C_DOUBLE,
                 &expense.amount, sizeof(expense.amount), nullptr
-            );
+            ),
+            SQL_HANDLE_STMT,
+            statementHandle,
+            "Reading expense amount"
+        );
 
-            // Category ID
+        // Category ID
+        database->checkOdbcResult(
             SQLGetData(
-                statement, 4, SQL_C_SLONG,
+                statementHandle, 4, SQL_C_SLONG,
                 &expense.category_id,
                 sizeof(expense.category_id), nullptr
-            );
+            ),
+            SQL_HANDLE_STMT,
+            statementHandle,
+            "Reading expense category ID"
+        );
 
-            // Category name
-            char categoryName[256] = {};
+        // Category name
+        char categoryName[256] = {};
 
+        database->checkOdbcResult(
             SQLGetData(
-                statement, 5, SQL_C_CHAR,
+                statementHandle, 5, SQL_C_CHAR,
                 categoryName, sizeof(categoryName), nullptr
-            );
+            ),
+            SQL_HANDLE_STMT,
+            statementHandle,
+            "Reading expense category"
+        );
+        expense.category_name = categoryName;
 
-            expense.category_name = categoryName;
+        // Date
+        char date[11] = {};
 
-            // Date
-            char date[11] = {};
-
+        database->checkOdbcResult(
             SQLGetData(
-                statement, 6, SQL_C_CHAR,
+                statementHandle, 6, SQL_C_CHAR,
                 date, sizeof(date), nullptr
-            );
-
-            expense.date = date;
-
-            expenses.push_back(expense);
-        }
+            ),
+            SQL_HANDLE_STMT,
+            statementHandle,
+            "Reading expense date"
+        );
+        expense.date = date;
+        expenses.push_back(expense);
     }
-
-    SQLFreeHandle(SQL_HANDLE_STMT, statement);
 
     return expenses;
 }
@@ -168,6 +196,7 @@ bool ExpenseManager::addExpenseToDatabase(
     if (database == nullptr)
         return false;
 
+    auto connectionLock = database->lockConnection();
     SQLHDBC connection = database->getConnection();
 
     if (connection == SQL_NULL_HDBC)
@@ -178,13 +207,8 @@ bool ExpenseManager::addExpenseToDatabase(
     if (!parseDate(expense.date, sqlDate))
         return false;
 
-    SQLHSTMT statement = SQL_NULL_HSTMT;
-
-    if (!isSuccess(SQLAllocHandle(
-        SQL_HANDLE_STMT, connection, &statement)))
-    {
-        return false;
-    }
+    Database::Statement statement(*database, connection);
+    SQLHSTMT statementHandle = statement.get();
 
     const char* query =
         "INSERT INTO dbo.transactions "
@@ -192,7 +216,7 @@ bool ExpenseManager::addExpenseToDatabase(
         "VALUES (?, ?, ?, ?)";
 
     bool success = isSuccess(SQLPrepareA(
-        statement, (SQLCHAR*)query, SQL_NTS
+        statementHandle, (SQLCHAR*)query, SQL_NTS
     ));
 
     SQLLEN descriptionLength =
@@ -204,7 +228,7 @@ bool ExpenseManager::addExpenseToDatabase(
 
     if (success)
         success = isSuccess(SQLBindParameter(
-            statement, 1, SQL_PARAM_INPUT,
+            statementHandle, 1, SQL_PARAM_INPUT,
             SQL_C_CHAR, SQL_VARCHAR,
             255, 0,
             (SQLPOINTER)expense.description.c_str(),
@@ -214,7 +238,7 @@ bool ExpenseManager::addExpenseToDatabase(
 
     if (success)
         success = isSuccess(SQLBindParameter(
-            statement, 2, SQL_PARAM_INPUT,
+            statementHandle, 2, SQL_PARAM_INPUT,
             SQL_C_DOUBLE, SQL_DOUBLE,
             15, 2,
             (SQLPOINTER)&expense.amount,
@@ -224,7 +248,7 @@ bool ExpenseManager::addExpenseToDatabase(
 
     if (success)
         success = isSuccess(SQLBindParameter(
-            statement, 3, SQL_PARAM_INPUT,
+            statementHandle, 3, SQL_PARAM_INPUT,
             SQL_C_SLONG, SQL_INTEGER,
             10, 0,
             (SQLPOINTER)&expense.category_id,
@@ -234,7 +258,7 @@ bool ExpenseManager::addExpenseToDatabase(
 
     if (success)
         success = isSuccess(SQLBindParameter(
-            statement, 4, SQL_PARAM_INPUT,
+            statementHandle, 4, SQL_PARAM_INPUT,
             SQL_C_TYPE_DATE, SQL_TYPE_DATE,
             10, 0,
             (SQLPOINTER)&sqlDate,
@@ -243,9 +267,7 @@ bool ExpenseManager::addExpenseToDatabase(
         ));
 
     if (success)
-        success = isSuccess(SQLExecute(statement));
-
-    SQLFreeHandle(SQL_HANDLE_STMT, statement);
+        success = isSuccess(SQLExecute(statementHandle));
 
     return success;
 }
@@ -260,6 +282,7 @@ bool ExpenseManager::updateExpenseInDatabase(
     if (database == nullptr)
         return false;
 
+    auto connectionLock = database->lockConnection();
     SQLHDBC connection = database->getConnection();
 
     if (connection == SQL_NULL_HDBC)
@@ -270,13 +293,8 @@ bool ExpenseManager::updateExpenseInDatabase(
     if (!parseDate(expense.date, sqlDate))
         return false;
 
-    SQLHSTMT statement = SQL_NULL_HSTMT;
-
-    if (!isSuccess(SQLAllocHandle(
-        SQL_HANDLE_STMT, connection, &statement)))
-    {
-        return false;
-    }
+    Database::Statement statement(*database, connection);
+    SQLHSTMT statementHandle = statement.get();
 
     const char* query =
         "UPDATE dbo.transactions "
@@ -288,7 +306,7 @@ bool ExpenseManager::updateExpenseInDatabase(
         "WHERE id = ?";
 
     bool success = isSuccess(SQLPrepareA(
-        statement, (SQLCHAR*)query, SQL_NTS
+        statementHandle, (SQLCHAR*)query, SQL_NTS
     ));
 
     SQLLEN descriptionLength =
@@ -301,7 +319,7 @@ bool ExpenseManager::updateExpenseInDatabase(
 
     if (success)
         success = isSuccess(SQLBindParameter(
-            statement, 1, SQL_PARAM_INPUT,
+            statementHandle, 1, SQL_PARAM_INPUT,
             SQL_C_CHAR, SQL_VARCHAR,
             255, 0,
             (SQLPOINTER)expense.description.c_str(),
@@ -311,7 +329,7 @@ bool ExpenseManager::updateExpenseInDatabase(
 
     if (success)
         success = isSuccess(SQLBindParameter(
-            statement, 2, SQL_PARAM_INPUT,
+            statementHandle, 2, SQL_PARAM_INPUT,
             SQL_C_DOUBLE, SQL_DOUBLE,
             15, 2,
             (SQLPOINTER)&expense.amount,
@@ -321,7 +339,7 @@ bool ExpenseManager::updateExpenseInDatabase(
 
     if (success)
         success = isSuccess(SQLBindParameter(
-            statement, 3, SQL_PARAM_INPUT,
+            statementHandle, 3, SQL_PARAM_INPUT,
             SQL_C_SLONG, SQL_INTEGER,
             10, 0,
             (SQLPOINTER)&expense.category_id,
@@ -331,7 +349,7 @@ bool ExpenseManager::updateExpenseInDatabase(
 
     if (success)
         success = isSuccess(SQLBindParameter(
-            statement, 4, SQL_PARAM_INPUT,
+            statementHandle, 4, SQL_PARAM_INPUT,
             SQL_C_TYPE_DATE, SQL_TYPE_DATE,
             10, 0,
             (SQLPOINTER)&sqlDate,
@@ -341,7 +359,7 @@ bool ExpenseManager::updateExpenseInDatabase(
 
     if (success)
         success = isSuccess(SQLBindParameter(
-            statement, 5, SQL_PARAM_INPUT,
+            statementHandle, 5, SQL_PARAM_INPUT,
             SQL_C_SLONG, SQL_INTEGER,
             10, 0,
             (SQLPOINTER)&expense.id,
@@ -350,9 +368,7 @@ bool ExpenseManager::updateExpenseInDatabase(
         ));
 
     if (success)
-        success = isSuccess(SQLExecute(statement));
-
-    SQLFreeHandle(SQL_HANDLE_STMT, statement);
+        success = isSuccess(SQLExecute(statementHandle));
 
     return success;
 }
@@ -366,31 +382,27 @@ bool ExpenseManager::deleteExpenseFromDatabase(int id)
     if (database == nullptr)
         return false;
 
+    auto connectionLock = database->lockConnection();
     SQLHDBC connection = database->getConnection();
 
     if (connection == SQL_NULL_HDBC)
         return false;
 
-    SQLHSTMT statement = SQL_NULL_HSTMT;
-
-    if (!isSuccess(SQLAllocHandle(
-        SQL_HANDLE_STMT, connection, &statement)))
-    {
-        return false;
-    }
+    Database::Statement statement(*database, connection);
+    SQLHSTMT statementHandle = statement.get();
 
     const char* query =
         "DELETE FROM dbo.transactions WHERE id = ?";
 
     bool success = isSuccess(SQLPrepareA(
-        statement, (SQLCHAR*)query, SQL_NTS
+        statementHandle, (SQLCHAR*)query, SQL_NTS
     ));
 
     SQLLEN idLength = 0;
 
     if (success)
         success = isSuccess(SQLBindParameter(
-            statement, 1, SQL_PARAM_INPUT,
+            statementHandle, 1, SQL_PARAM_INPUT,
             SQL_C_SLONG, SQL_INTEGER,
             10, 0,
             (SQLPOINTER)&id,
@@ -399,9 +411,7 @@ bool ExpenseManager::deleteExpenseFromDatabase(int id)
         ));
 
     if (success)
-        success = isSuccess(SQLExecute(statement));
-
-    SQLFreeHandle(SQL_HANDLE_STMT, statement);
+        success = isSuccess(SQLExecute(statementHandle));
 
     return success;
 }

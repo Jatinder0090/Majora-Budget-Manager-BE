@@ -5,6 +5,8 @@
 #include <sql.h>
 #include <sqlext.h>
 
+#include <stdexcept>
+
 CategoryManager::CategoryManager(Database& db)
 {
     database = &db;
@@ -15,47 +17,82 @@ std::vector<Category> CategoryManager::getCategoriesFromDatabase() const
 {
     std::vector<Category> categories;
 
+    auto connectionLock = database->lockConnection();
     SQLHSTMT statement = SQL_NULL_HSTMT;
     SQLHDBC connection = database->getConnection();
 
     if (connection == SQL_NULL_HDBC)
-        return categories;
+        throw std::runtime_error("Category database connection is unavailable.");
 
-    if (SQLAllocHandle(SQL_HANDLE_STMT, connection, &statement) != SQL_SUCCESS)
-        return categories;
+    Database::Statement statementGuard(*database, connection);
+    statement = statementGuard.get();
 
     const char* query =
         "SELECT id, name, color, tint, text_color FROM dbo.categories";
 
-    if (SQLExecDirectA(statement, (SQLCHAR*)query, SQL_NTS) == SQL_SUCCESS)
+    database->checkOdbcResult(
+        SQLExecDirectA(statement, (SQLCHAR*)query, SQL_NTS),
+        SQL_HANDLE_STMT,
+        statement,
+        "Executing categories query"
+    );
+
+    while (true)
     {
-        while (SQLFetch(statement) == SQL_SUCCESS)
-        {
-            Category category{};
+        SQLRETURN fetchResult = SQLFetch(statement);
+        if (fetchResult == SQL_NO_DATA)
+            break;
+        database->checkOdbcResult(
+            fetchResult, SQL_HANDLE_STMT, statement,
+            "Fetching categories"
+        );
 
+        Category category{};
+
+        database->checkOdbcResult(
             SQLGetData(statement, 1, SQL_C_SLONG,
-                &category.id, sizeof(category.id), nullptr);
+                &category.id, sizeof(category.id), nullptr),
+            SQL_HANDLE_STMT,
+            statement,
+            "Reading category ID"
+        );
 
-            char name[256] = {};
-            char color[100] = {};
-            char tint[100] = {};
-            char textColor[100] = {};
+        char name[256] = {};
+        char color[100] = {};
+        char tint[100] = {};
+        char textColor[100] = {};
 
-            SQLGetData(statement, 2, SQL_C_CHAR, name, sizeof(name), nullptr);
-            SQLGetData(statement, 3, SQL_C_CHAR, color, sizeof(color), nullptr);
-            SQLGetData(statement, 4, SQL_C_CHAR, tint, sizeof(tint), nullptr);
-            SQLGetData(statement, 5, SQL_C_CHAR, textColor, sizeof(textColor), nullptr);
+        database->checkOdbcResult(
+            SQLGetData(statement, 2, SQL_C_CHAR, name, sizeof(name), nullptr),
+            SQL_HANDLE_STMT,
+            statement,
+            "Reading category name"
+        );
+        database->checkOdbcResult(
+            SQLGetData(statement, 3, SQL_C_CHAR, color, sizeof(color), nullptr),
+            SQL_HANDLE_STMT,
+            statement,
+            "Reading category color"
+        );
+        database->checkOdbcResult(
+            SQLGetData(statement, 4, SQL_C_CHAR, tint, sizeof(tint), nullptr),
+            SQL_HANDLE_STMT,
+            statement,
+            "Reading category tint"
+        );
+        database->checkOdbcResult(
+            SQLGetData(statement, 5, SQL_C_CHAR, textColor, sizeof(textColor), nullptr),
+            SQL_HANDLE_STMT,
+            statement,
+            "Reading category text color"
+        );
 
-            category.name = name;
-            category.color = color;
-            category.tint = tint;
-            category.text_color = textColor;
-
-            categories.push_back(category);
-        }
+        category.name = name;
+        category.color = color;
+        category.tint = tint;
+        category.text_color = textColor;
+        categories.push_back(category);
     }
-
-    SQLFreeHandle(SQL_HANDLE_STMT, statement);
 
     return categories;
 }
@@ -64,13 +101,14 @@ std::vector<Category> CategoryManager::getCategoriesFromDatabase() const
 bool CategoryManager::addCategoryToDatabase(const Category& category)
 {
     SQLHSTMT statement = SQL_NULL_HSTMT;
+    auto connectionLock = database->lockConnection();
     SQLHDBC connection = database->getConnection();
 
     if (connection == SQL_NULL_HDBC)
         return false;
 
-    if (SQLAllocHandle(SQL_HANDLE_STMT, connection, &statement) != SQL_SUCCESS)
-        return false;
+    Database::Statement statementGuard(*database, connection);
+    statement = statementGuard.get();
 
     const char* query =
         "INSERT INTO dbo.categories (name, color, tint, text_color) "
@@ -78,7 +116,6 @@ bool CategoryManager::addCategoryToDatabase(const Category& category)
 
     if (SQLPrepareA(statement, (SQLCHAR*)query, SQL_NTS) != SQL_SUCCESS)
     {
-        SQLFreeHandle(SQL_HANDLE_STMT, statement);
         return false;
     }
 
@@ -106,13 +143,10 @@ bool CategoryManager::addCategoryToDatabase(const Category& category)
 
     if (!parametersBound)
     {
-        SQLFreeHandle(SQL_HANDLE_STMT, statement);
         return false;
     }
 
-    bool success = SQLExecute(statement) == SQL_SUCCESS;
-
-    SQLFreeHandle(SQL_HANDLE_STMT, statement);
+    bool success = SQL_SUCCEEDED(SQLExecute(statement));
 
     return success;
 }
